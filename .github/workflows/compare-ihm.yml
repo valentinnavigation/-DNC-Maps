@@ -24,6 +24,7 @@ jobs:
           ogr2ogr -f GPKG work/ihm.gpkg 'WFS:https://ideihm.covam.es/wfs/costaspain?VERSION=1.0.0' HY.PhysicalWaters.LandWaterBoundary -select "" -unsetFid -forceNullable -nln coast_reference -spat 0 38 5 41 -spat_srs EPSG:4326 -t_srs EPSG:4326
           ogrinfo -ro -al -so work/ihm.gpkg
           sha256sum work/ihm.gpkg > output/ihm-reference.sha256
+      # Report every invalid, repaired or excluded non-linear source feature.
       - name: Compare both directions in metres
         run: /usr/bin/python3 tools/compare-ihm.py work/candidate.zip work/ihm.gpkg output/ihm-comparison.json
       - uses: actions/upload-artifact@v4

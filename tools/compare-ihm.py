@@ -12,6 +12,8 @@ import numpy as np
 from pyproj import Transformer
 from shapely.geometry import box, shape
 from shapely.ops import transform, unary_union
+from shapely.validation import make_valid, explain_validity
+from collections import Counter
 from shapely.strtree import STRtree
 
 BOUNDS=(0,38,5,41)
@@ -58,14 +60,38 @@ def main(candidate,reference,report):
     interior=transform(PROJECT,box(*BOUNDS)).buffer(-2000)
     osm=list(lines(transform(PROJECT,land.boundary).intersection(interior)))
     ref=[]
+    audit=Counter()
+    issues=Counter()
+    def linear_parts(g):
+        if g.is_empty:
+            return
+        if g.geom_type in ('LineString','LinearRing'):
+            if g.length>0: yield g
+        elif g.geom_type in ('MultiLineString','GeometryCollection'):
+            for sub in g.geoms: yield from linear_parts(sub)
+        else:
+            audit['non_linear_parts_excluded']+=1
     with fiona.open(reference) as ds:
         if not ds.crs: raise ValueError('missing reference CRS')
         convert=Transformer.from_crs(ds.crs,32631,always_xy=True).transform
         for feat in ds:
-            if feat.geometry is None: continue
+            audit['features_received']+=1
+            if feat.geometry is None:
+                audit['null_geometry']+=1
+                continue
             g=transform(convert,shape(feat.geometry))
-            if not g.is_valid: raise ValueError('invalid IHM geometry')
-            ref.extend(lines(g.intersection(interior)))
+            if not g.is_valid:
+                audit['invalid_geometry']+=1
+                issues[explain_validity(g).split('[')[0]]+=1
+                g=make_valid(g)
+                if not g.is_valid: raise ValueError('unrepairable IHM geometry')
+            parts=list(linear_parts(g))
+            if not parts:
+                audit['no_linear_geometry']+=1
+                continue
+            audit['linear_features']+=1
+            for part in parts:
+                ref.extend(linear_parts(part.intersection(interior)))
     if not ref or not osm: raise ValueError('empty geographic comparison')
     a=sum(x.length for x in osm);b=sum(x.length for x in ref)
     if min(a,b)<100000: raise ValueError('implausibly short regional coverage')
@@ -74,6 +100,7 @@ def main(candidate,reference,report):
          'reference_attribution':'Instituto Hidrografico de la Marina (IHM), Spain',
          'bounds':BOUNDS,'projection':'EPSG:32631','outer_edge_exclusion_m':2000,
          'sample_spacing_m':50,'osm_length_m':a,'ihm_length_m':b,
+         'reference_geometry_audit':dict(audit),'reference_invalid_reasons':dict(issues),
          'osm_to_ihm':points_and_stats(osm,ref),'ihm_to_osm':points_and_stats(ref,osm)}
     report.write_text(json.dumps(out,indent=2)+'\n')
     print(report.read_text())
