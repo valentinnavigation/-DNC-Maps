@@ -13,12 +13,14 @@ from pyproj import Transformer
 from shapely.geometry import box, shape
 from shapely.ops import transform, unary_union
 from shapely.validation import make_valid, explain_validity
-from collections import Counter
+from collections import Counter, defaultdict
+import math
 from shapely.strtree import STRtree
 
 BOUNDS=(0,38,5,41)
 CANDIDATE_SHA='6175da6d442d9dae6dc18f79a51177f27b2bfece8b51f34c253f970e28fe329b'
 PROJECT=Transformer.from_crs(4326,32631,always_xy=True).transform
+UNPROJECT=Transformer.from_crs(32631,4326,always_xy=True).transform
 
 def lines(g):
     if g.is_empty:
@@ -34,20 +36,39 @@ def points_and_stats(source,target):
     # Weight by approximate coastline length rather than vertex density.
     tree=STRtree(target)
     result=[]
+    cells=defaultdict(list)
     samples=0
     for line in source:
         count=max(1,int(np.ceil(line.length/50)))
         samples+=count
         if samples>250000: raise ValueError('sample budget exceeded')
         pts=[line.interpolate(line.length*(i+0.5)/count) for i in range(count)]
-        _,dist=tree.query_nearest(pts,all_matches=False,return_distance=True)
-        if len(dist)!=len(pts): raise ValueError('missing nearest distances')
+        indices,dist=tree.query_nearest(pts,all_matches=False,return_distance=True)
+        if len(dist)!=len(pts) or set(indices[0].tolist())!=set(range(len(pts))):
+            raise ValueError('missing or duplicate nearest distances')
         result.extend(dist.tolist())
+        for idx,distance in zip(indices[0],dist):
+            if not np.isfinite(distance): raise ValueError('nonfinite distance')
+            p=pts[int(idx)]
+            lon,lat=UNPROJECT(p.x,p.y)
+            cell=(math.floor(lon*10),math.floor(lat*10))
+            cells[cell].append(float(distance))
     if not result: raise ValueError('empty comparison')
     d=np.array(result)
+    regional=[]
+    for (x,y),values in cells.items():
+        a=np.array(values)
+        regional.append({'bounds':[x/10,y/10,(x+1)/10,(y+1)/10],
+                         'samples':len(a),'over_100m':int((a>100).sum()),
+                         'over_500m':int((a>500).sum()),'max_m':round(float(a.max()),2),
+                         'p95_m':round(float(np.quantile(a,.95)),2)})
+    regional.sort(key=lambda c:(-c['over_100m'],-c['max_m'],c['bounds']))
+    if sum(c['samples'] for c in regional)!=len(d): raise ValueError('regional sample count mismatch')
     return {'samples':len(d),'p50_m':float(np.quantile(d,.5)),'p90_m':float(np.quantile(d,.9)),
             'p95_m':float(np.quantile(d,.95)),'p99_m':float(np.quantile(d,.99)),
-            'max_m':float(d.max()),'over_50m':int((d>50).sum()),'over_100m':int((d>100).sum())}
+            'max_m':float(d.max()),'over_50m':int((d>50).sum()),'over_100m':int((d>100).sum()),
+            'worst_cells':regional[:20],
+            'cell_resolution_degrees':0.1}
 
 def main(candidate,reference,report):
     if hashlib.sha256(candidate.read_bytes()).hexdigest()!=CANDIDATE_SHA: raise ValueError('candidate digest mismatch')

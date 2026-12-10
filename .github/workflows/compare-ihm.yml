@@ -25,7 +25,7 @@ jobs:
           ogrinfo -ro -al -so work/ihm.gpkg
           sha256sum work/ihm.gpkg > output/ihm-reference.sha256
       # Report every invalid, repaired or excluded non-linear source feature.
-      - name: Compare both directions in metres
+      - name: Compare both directions and locate discrepancy clusters
         run: /usr/bin/python3 tools/compare-ihm.py work/candidate.zip work/ihm.gpkg output/ihm-comparison.json
       - uses: actions/upload-artifact@v4
         with:
