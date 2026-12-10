@@ -37,6 +37,7 @@ def points_and_stats(source,target):
     tree=STRtree(target)
     result=[]
     cells=defaultdict(list)
+    zones=defaultdict(list)
     samples=0
     for line in source:
         count=max(1,int(np.ceil(line.length/50)))
@@ -53,6 +54,10 @@ def points_and_stats(source,target):
             lon,lat=UNPROJECT(p.x,p.y)
             cell=(math.floor(lon*10),math.floor(lat*10))
             cells[cell].append(float(distance))
+            # Separate the archipelago from continental coverage without
+            # dropping any point from the full regional comparison.
+            zone=('baleares' if 1.1<=lon<=4.6 and 38.5<=lat<=40.25 else 'outside_baleares')
+            zones[zone].append(float(distance))
     if not result: raise ValueError('empty comparison')
     d=np.array(result)
     regional=[]
@@ -63,12 +68,27 @@ def points_and_stats(source,target):
                          'over_500m':int((a>500).sum()),'max_m':round(float(a.max()),2),
                          'p95_m':round(float(np.quantile(a,.95)),2)})
     regional.sort(key=lambda c:(-c['over_100m'],-c['max_m'],c['bounds']))
-    if sum(c['samples'] for c in regional)!=len(d): raise ValueError('regional sample count mismatch')
+    if sum(c['samples'] for c in regional)!=len(d) or sum(map(len,zones.values()))!=len(d):
+        raise ValueError('regional sample count mismatch')
+    def summarize(values):
+        a=np.array(values)
+        if not len(a):raise ValueError('missing regional samples')
+        return {'samples':len(a),'p50_m':float(np.quantile(a,.5)),'p90_m':float(np.quantile(a,.9)),
+                'p95_m':float(np.quantile(a,.95)),'p99_m':float(np.quantile(a,.99)),
+                'max_m':float(a.max()),'over_50m':int((a>50).sum()),'over_100m':int((a>100).sum())}
+    def island_cell(c):
+        w,s,e,n=c['bounds']
+        return w>=1.1 and e<=4.6 and s>=38.5 and n<=40.25
+    by_zone={name:summarize(values) for name,values in zones.items()}
+    if set(by_zone)!={'baleares','outside_baleares'}:raise ValueError('missing diagnostic zone')
     return {'samples':len(d),'p50_m':float(np.quantile(d,.5)),'p90_m':float(np.quantile(d,.9)),
             'p95_m':float(np.quantile(d,.95)),'p99_m':float(np.quantile(d,.99)),
             'max_m':float(d.max()),'over_50m':int((d>50).sum()),'over_100m':int((d>100).sum()),
             'worst_cells':regional[:20],
-            'cell_resolution_degrees':0.1}
+            'cell_resolution_degrees':0.1,
+            'baleares_envelope':[1.1,38.5,4.6,40.25],
+            'zones':by_zone,
+            'baleares_worst_cells':[c for c in regional if island_cell(c)][:15]}
 
 def main(candidate,reference,report):
     if hashlib.sha256(candidate.read_bytes()).hexdigest()!=CANDIDATE_SHA: raise ValueError('candidate digest mismatch')
