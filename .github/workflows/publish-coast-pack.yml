@@ -1,0 +1,41 @@
+name: Publish tested Balearic coast data candidate
+on:
+  workflow_dispatch:
+  push:
+    paths: ['.github/workflows/publish-coast-pack.yml']
+permissions:
+  contents: write
+concurrency:
+  group: publish-coast-pack-20261210
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends python3-fiona python3-shapely
+      - name: Reproduce reviewed paired data
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --max-time 120 --max-filesize 10000000 -o /tmp/source.zip https://github.com/valentinnavigation/-DNC-Maps/releases/download/coast-source-20261210/baleares-osm-candidate.zip
+          echo '3f79cd712099d542bfa660391454f261e5faf9bd317274660f21c96b227db46f  /tmp/source.zip' | sha256sum -c -
+          printf '%s' '{"type": "Polygon", "coordinates": [[[5.0, 38.0], [5.0, 41.0], [0.0, 41.0], [0.0, 38.0], [5.0, 38.0]]]}' > /tmp/coverage.json
+          /usr/bin/python3 tools/dnc-coast-from-osm.py /tmp/source.zip /tmp/coverage.json /tmp/DNC-Coast-Baleares-candidate --sha256 3f79cd712099d542bfa660391454f261e5faf9bd317274660f21c96b227db46f --source-date 2026-12-10 --bounds 0 38 5 41
+          echo '51971c3dbc767e5fc1bd6dea932cd78646b963d156d3e3ca3fdb7e69e51bbfc0  /tmp/DNC-Coast-Baleares-candidate/coast-manifest.json' | sha256sum -c -
+          /usr/bin/python3 tools/dnc-coast-audit.py /tmp/DNC-Coast-Baleares-candidate --bounds 0 38 5 41 --source-id 'OSM land-polygons-split-4326 / 2026-12-10 / sha256:3f79cd712099d542bfa660391454f261e5faf9bd317274660f21c96b227db46f' --coverage-file /tmp/coverage.json
+          # The manifest digest pins all 30 data files accepted by both native engines.
+          cp /tmp/coverage.json /tmp/DNC-Coast-Baleares-candidate/coverage.json
+          unzip -p /tmp/source.zip source.json > /tmp/DNC-Coast-Baleares-candidate/source.json
+          unzip -p /tmp/source.zip LICENSE.txt > /tmp/DNC-Coast-Baleares-candidate/LICENSE.txt
+          (cd /tmp && zip -q -r DNC-Coast-Baleares-candidate.zip DNC-Coast-Baleares-candidate)
+          (cd /tmp && sha256sum DNC-Coast-Baleares-candidate.zip > DNC-Coast-Baleares-candidate.zip.sha256)
+      - name: Publish open data candidate, never overwrite
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          gh release create coast-pack-20261210 /tmp/DNC-Coast-Baleares-candidate.zip /tmp/DNC-Coast-Baleares-candidate.zip.sha256 --target "$GITHUB_SHA" --title 'Balearic paired coastline data candidate — 2026-12-10' --notes 'ODbL 1.0; © OpenStreetMap contributors. All 30 data file digests match the native regression candidate. No hydrographic validation or bathymetry. Not a nautical chart. Regional source and attribution included.' --prerelease
