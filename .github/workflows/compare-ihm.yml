@@ -21,7 +21,7 @@ jobs:
           curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --max-time 120 --max-filesize 8388608 -o work/candidate.zip https://github.com/valentinnavigation/-DNC-Maps/releases/download/coast-pack-20261210/DNC-Coast-Baleares-candidate.zip
           echo '6175da6d442d9dae6dc18f79a51177f27b2bfece8b51f34c253f970e28fe329b  work/candidate.zip' | sha256sum -c -
           export GDAL_HTTP_TIMEOUT=90 GDAL_HTTP_MAX_RETRY=1
-          ogr2ogr -f GPKG work/ihm.gpkg 'WFS:https://ideihm.covam.es/wfs/costaspain?VERSION=1.0.0' HY.PhysicalWaters.LandWaterBoundary -spat 0 38 5 41 -spat_srs EPSG:4326 -t_srs EPSG:4326
+          ogr2ogr -f GPKG work/ihm.gpkg 'WFS:https://ideihm.covam.es/wfs/costaspain?VERSION=1.0.0' HY.PhysicalWaters.LandWaterBoundary -select "" -unsetFid -forceNullable -nln coast_reference -spat 0 38 5 41 -spat_srs EPSG:4326 -t_srs EPSG:4326
           ogrinfo -ro -al -so work/ihm.gpkg
           sha256sum work/ihm.gpkg > output/ihm-reference.sha256
       - name: Compare both directions in metres
