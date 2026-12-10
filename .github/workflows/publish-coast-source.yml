@@ -1,0 +1,45 @@
+name: Preserve verified Balearic open source snapshot
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/publish-coast-source.yml'
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: publish-coast-source-20261210
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: baleares-osm-candidate
+          run-id: 48515697890
+          github-token: ${{ github.token }}
+          path: candidate
+      - name: Verify the exact reviewed source archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd candidate
+          echo '3f79cd712099d542bfa660391454f261e5faf9bd317274660f21c96b227db46f  baleares-osm-candidate.zip' | sha256sum -c -
+          sha256sum -c baleares-osm-candidate.zip.sha256
+          unzip -tq baleares-osm-candidate.zip
+      - name: Publish open data snapshot without overwriting existing assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh release create coast-source-20261210 \
+            candidate/baleares-osm-candidate.zip \
+            candidate/baleares-osm-candidate.zip.sha256 \
+            --target "$GITHUB_SHA" \
+            --title 'Balearic OSM full-resolution geographic source — 2026-12-10' \
+            --notes 'OpenStreetMap contributors, ODbL 1.0. Regional geographic source candidate, not a nautical chart. No bathymetry. Independent hydrographic validation required. Original global dataset and source metadata are identified inside the archive.' \
+            --prerelease
