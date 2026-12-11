@@ -2,6 +2,10 @@ name: Balearic open coastline candidate
 on:
   workflow_dispatch:
     inputs:
+      convert:
+        description: 'Convert existing world source: pilot sector only'
+        type: boolean
+        default: false
       world:
         description: 'Acquire worldwide HD source instead of Balearic candidate'
         type: boolean
@@ -15,7 +19,44 @@ concurrency:
   group: coast-baleares
   cancel-in-progress: false
 jobs:
+  convert:
+    if: ${{ inputs.convert == true }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: world-osm-candidate
+          run-id: 48804021008
+          github-token: ${{ github.token }}
+          path: source
+      - name: Convert and audit pilot sector
+        run: |
+          set -euo pipefail
+          cd source
+          sha256sum -c world-osm-candidate.zip.sha256
+          cd ..
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends python3-fiona python3-shapely
+          printf '%s\n' '{"type":"Polygon","coordinates":[[[-180,-85],[180,-85],[180,85],[-180,85],[-180,-85]]]}' > coverage.json
+          openssl genpkey -algorithm ED25519 -out "$RUNNER_TEMP/candidate.pem"
+          openssl pkey -in "$RUNNER_TEMP/candidate.pem" -pubout -out candidate-public.pem
+          /usr/bin/python3 tools/dnc-coast-world.py source/world-osm-candidate.zip coverage.json atlas --sha256 "$(sha256sum source/world-osm-candidate.zip | cut -d' ' -f1)" --coverage-sha256 "$(sha256sum coverage.json | cut -d' ' -f1)" --source-date 2026-12-11 --signing-key "$RUNNER_TEMP/candidate.pem" --bounds 0 39 4 43
+          du -sh atlas
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dncc-world-pilot-candidate
+          path: |
+            atlas
+            candidate-public.pem
+            coverage.json
+          if-no-files-found: error
   extract:
+    if: ${{ inputs.convert != true }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
