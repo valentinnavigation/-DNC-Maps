@@ -1,0 +1,52 @@
+name: DNCC worldwide candidate
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/coast-world-convert.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  encode:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      max-parallel: 12
+      matrix:
+        south: [-85,-81,-77,-73,-69,-65,-61,-57,-53,-49,-45,-41,-37,-33,-29,-25,-21,-17,-13,-9,-5,-1,3,7,11,15,19,23,27,31,35,39,43,47,51,55,59,63,67,71,75,79,83]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: world-osm-candidate
+          run-id: 48804021008
+          github-token: ${{ github.token }}
+          path: source
+      - name: Encode candidate band
+        env:
+          SOUTH: ${{ matrix.south }}
+        run: |
+          set -euo pipefail
+          (cd source && sha256sum -c world-osm-candidate.zip.sha256)
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends python3-fiona python3-shapely
+          printf '%s\n' '{"type":"Polygon","coordinates":[[[-180,-85],[180,-85],[180,85],[-180,85],[-180,-85]]]}' > coverage.json
+          umask 077
+          openssl genpkey -algorithm ED25519 -out "$RUNNER_TEMP/candidate.pem"
+          openssl pkey -in "$RUNNER_TEMP/candidate.pem" -pubout -out candidate-public.pem
+          north=$((SOUTH+4))
+          if ((north>85)); then north=85; fi
+          /usr/bin/python3 tools/dnc-coast-world.py source/world-osm-candidate.zip coverage.json atlas --sha256 "$(sha256sum source/world-osm-candidate.zip | cut -d' ' -f1)" --coverage-sha256 "$(sha256sum coverage.json | cut -d' ' -f1)" --source-date 2026-12-11 --signing-key "$RUNNER_TEMP/candidate.pem" --bounds -180 "$SOUTH" 180 "$north"
+          test "$(find atlas -name coast-manifest.json | wc -l)" -eq 90
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dncc-candidate-band-${{ matrix.south }}
+          path: |
+            atlas
+            candidate-public.pem
+            coverage.json
+          if-no-files-found: error
+          retention-days: 30
+          compression-level: 1
