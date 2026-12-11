@@ -1,6 +1,11 @@
 name: Balearic open coastline candidate
 on:
   workflow_dispatch:
+    inputs:
+      world:
+        description: 'Acquire worldwide HD source instead of Balearic candidate'
+        type: boolean
+        default: false
   push:
     paths:
       - '.github/workflows/coast-baleares.yml'
@@ -20,9 +25,16 @@ jobs:
           sudo apt-get install -y --no-install-recommends gdal-bin
       - name: Acquire and extract full-resolution OSM coastline
         shell: bash
+        env:
+          WORLD: ${{ inputs.world }}
         run: |
           set -euo pipefail
           mkdir -p work output/land-polygons-split-4326
+          if [[ "$WORLD" == true ]]; then
+            curl --fail --show-error --location --proto '=https' --proto-redir '=https' --retry 2 --max-time 1800 --max-filesize 2147483648 -o world-osm-candidate.zip https://osmdata.openstreetmap.de/download/land-polygons-split-4326.zip
+            sha256sum world-osm-candidate.zip > world-osm-candidate.zip.sha256
+            exit 0
+          fi
           curl --fail --show-error --silent --location --proto '=https' --proto-redir '=https' \
             --connect-timeout 30 --max-time 1200 --retry 2 --max-filesize 2147483648 \
             --dump-header work/http-headers.txt \
@@ -84,7 +96,16 @@ jobs:
             'Geographic candidate only; not a nautical chart.' > output/LICENSE.txt
           (cd output && zip -q -r ../baleares-osm-candidate.zip .)
           sha256sum baleares-osm-candidate.zip > baleares-osm-candidate.zip.sha256
+      - name: Upload worldwide source
+        if: ${{ inputs.world == true }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: world-osm-candidate
+          path: world-osm-candidate.zip*
+          if-no-files-found: error
+          retention-days: 3
       - name: Upload candidate and checksum
+        if: ${{ inputs.world != true }}
         uses: actions/upload-artifact@v4
         with:
           name: baleares-osm-candidate
