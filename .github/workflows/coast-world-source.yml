@@ -1,0 +1,95 @@
+name: World HD coastline source acquisition
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/coast-world-source.yml'
+permissions:
+  contents: read
+concurrency:
+  group: coast-world-source
+  cancel-in-progress: false
+jobs:
+  extract:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - name: Install geographic tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends gdal-bin
+      - name: Acquire and extract full-resolution OSM coastline
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p work output/land-polygons-split-4326
+          curl --fail --show-error --silent --location --proto '=https' --proto-redir '=https' \
+            --connect-timeout 30 --max-time 1200 --retry 2 --max-filesize 2147483648 \
+            --dump-header work/http-headers.txt \
+            --output work/source.zip \
+            https://osmdata.openstreetmap.de/download/land-polygons-split-4326.zip
+          sha256sum work/source.zip > output/upstream.sha256
+          python3 - <<'PY'
+          import json, pathlib, zipfile, stat, shutil
+          from datetime import datetime, timezone
+          root=pathlib.Path('work')
+          required={'.shp','.shx','.dbf','.prj'}
+          optional={'.cpg','.qix'}
+          with zipfile.ZipFile(root/'source.zip') as archive:
+              matches={}
+              for item in archive.infolist():
+                  p=pathlib.PurePosixPath(item.filename)
+                  if p.stem!='land_polygons' or p.suffix not in required|optional:
+                      continue
+                  if p.is_absolute() or '..' in p.parts or item.is_dir() or stat.S_ISLNK(item.external_attr>>16) or p.suffix in matches:
+                      raise ValueError('invalid shapefile member')
+                  matches[p.suffix]=item
+              if not required<=matches.keys() or len({pathlib.PurePosixPath(i.filename).parent for i in matches.values()})!=1:
+                  raise ValueError('incomplete source')
+              if sum(i.file_size for i in matches.values())>8*1024**3:
+                  raise ValueError('source too large')
+              for ext,item in matches.items():
+                  with archive.open(item) as src,(root/('land_polygons'+ext)).open('xb') as dst:
+                      shutil.copyfileobj(src,dst,1024*1024)
+          headers=(root/'http-headers.txt').read_text(errors='replace').splitlines()
+          modified=[s.partition(':')[2].strip() for s in headers if s.lower().startswith('last-modified:')]
+          metadata={'source':'https://osmdata.openstreetmap.de/download/land-polygons-split-4326.zip',
+                    'source_http_last_modified':modified[-1] if modified else None,
+                    'retrieved_utc':datetime.now(timezone.utc).isoformat(),
+                    'bounds_wgs84':[-180,-90,180,90],
+                    'license':'ODbL 1.0',
+                    'attribution':'© OpenStreetMap contributors',
+                    'status':'candidate; geographic validation required; no bathymetry'}
+          pathlib.Path('output/source.json').write_text(json.dumps(metadata,indent=2)+'\n')
+          PY
+          ogr2ogr -f 'ESRI Shapefile' output/land-polygons-split-4326/land_polygons.shp \
+            work/land_polygons.shp
+          ogrinfo -ro -al -so output/land-polygons-split-4326/land_polygons.shp
+          /usr/bin/python3 - <<'PY'
+          from osgeo import ogr,osr
+          ds=ogr.Open('output/land-polygons-split-4326/land_polygons.shp')
+          assert ds is not None
+          layer=ds.GetLayer(0)
+          assert layer.GetFeatureCount()>0
+          expected=osr.SpatialReference()
+          expected.ImportFromEPSG(4326)
+          expected.SetAxisMappingStrategy(osr.OAMS_TRADITIONAL_GIS_ORDER)
+          assert layer.GetSpatialRef().IsSame(expected)
+          assert all(f.GetGeometryRef() is not None and not f.GetGeometryRef().IsEmpty() for f in layer)
+          print('PASS: nonempty WGS84 candidate')
+          PY
+          printf '%s\n' '© OpenStreetMap contributors — ODbL 1.0' \
+            'https://www.openstreetmap.org/copyright' \
+            'https://opendatacommons.org/licenses/odbl/1-0/' \
+            'Geographic candidate only; not a nautical chart.' > output/LICENSE.txt
+          (cd output && zip -q -r ../world-osm-candidate.zip .)
+          sha256sum world-osm-candidate.zip > world-osm-candidate.zip.sha256
+      - name: Upload candidate and checksum
+        uses: actions/upload-artifact@v4
+        with:
+          name: world-osm-candidate
+          path: |
+            world-osm-candidate.zip
+            world-osm-candidate.zip.sha256
+          if-no-files-found: error
+          retention-days: 3
